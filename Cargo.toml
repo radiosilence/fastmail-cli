@@ -41,6 +41,7 @@ kreuzberg = {
     "xml"
   ]
 }
+mimalloc = "0.1.52"
 open = "5"
 percent-encoding = "2"
 reqwest = {
