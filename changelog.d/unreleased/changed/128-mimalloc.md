@@ -1,0 +1,1 @@
+- **mimalloc is the global allocator.** It is faster than musl's allocator under concurrent load and returns freed memory to the system.
