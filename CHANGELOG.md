@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.10.2
+
+### Changed
+
+- **mimalloc is the global allocator.** It is faster than musl's allocator under concurrent load and returns freed memory to the system.
+
+### Internal
+
+- **Dependencies updated.** A fresh `cargo update` on top of 3.10.1 (html-to-markdown-rs 3.23, ahash, arrayvec), with `zip` held at 8.6: kreuzberg 4.10.4 resolves to zip 9 but does not build against it.
+
 ## 3.10.1
 
 ### Fixed
