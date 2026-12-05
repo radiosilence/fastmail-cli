@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "fastmail-cli"
-version = "3.10.2"
+version = "3.10.3"
 dependencies = [
  "anyhow",
  "askama",
