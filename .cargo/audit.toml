@@ -18,6 +18,11 @@ ignore = [
   # the child process `extract::isolate` starts (under a memory limit on
   # Linux, where the server runs), so a crafted file ends that child rather
   # than the server. Remove once kreuzberg
-  # moves to calamine 0.38.
+  # moves to calamine 0.39.
   "RUSTSEC-2026-0436",
+  "RUSTSEC-2026-0628",
+  # sevenz-rust2 0.20's path traversal is in its extract-to-directory helpers.
+  # kreuzberg reads 7z entries into memory with `for_each_entries` and never
+  # writes them to a path. Remove once kreuzberg moves to sevenz-rust2 0.21.1.
+  "RUSTSEC-2026-0624",
 ]
