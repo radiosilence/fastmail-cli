@@ -367,17 +367,18 @@ fastmail download EMAIL_ID --format json
 fastmail download EMAIL_ID --max-size 500K
 ```
 
-Text extraction uses [kreuzberg](https://github.com/kreuzberg-dev/kreuzberg) and supports 56 formats:
+Text extraction uses [kreuzberg](https://github.com/kreuzberg-dev/kreuzberg) and covers these formats:
 
 - **Documents**: PDF, DOC, DOCX, ODT, RTF
-- **Spreadsheets**: XLS, XLSX, ODS, CSV, TSV
+- **Spreadsheets**: CSV, TSV
 - **Presentations**: PPT, PPTX
 - **eBooks**: EPUB, FB2
 - **Markup**: HTML, XML, Markdown, RST, Org
 - **Data**: JSON, YAML, TOML
 - **Email**: EML, MSG
-- **Archives**: ZIP, TAR, GZ, 7z
 - **Academic**: BibTeX, LaTeX, Typst, Jupyter notebooks
+
+Spreadsheet (XLS, XLSX, ODS) and archive (ZIP, TAR, GZ, 7z) extraction is off until kreuzberg moves to calamine and sevenz-rust2 releases without known vulnerabilities ([#133](https://github.com/radiosilence/fastmail-cli/issues/133)).
 
 ### Reply to Email
 

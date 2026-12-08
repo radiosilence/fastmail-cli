@@ -30,10 +30,8 @@ image = {
 kreuzberg = {
   version = "~4.10",
   features = [
-    "archives",
     "bundled-pdfium",
     "email",
-    "excel",
     "html",
     "language-detection",
     "office",
