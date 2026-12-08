@@ -27,20 +27,6 @@ image = {
   default-features = false,
   features = ["gif", "jpeg", "png", "webp"]
 }
-kreuzberg = {
-  version = "~4.10",
-  features = [
-    "archives",
-    "bundled-pdfium",
-    "email",
-    "excel",
-    "html",
-    "language-detection",
-    "office",
-    "pdf",
-    "xml"
-  ]
-}
 mimalloc = "0.1.52"
 open = "5"
 percent-encoding = "2"
@@ -65,6 +51,18 @@ toml = "1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
+xberg = {
+  version = "~1.5",
+  features = [
+    "archives",
+    "email",
+    "excel",
+    "html",
+    "office",
+    "pdf",
+    "xml"
+  ]
+}
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
@@ -74,6 +72,8 @@ tempfile = "3"
 # `test-util` for the paused clock, so backoff tests assert timing without waiting it out.
 tokio = { version = "1", features = ["test-util"] }
 wiremock = "0.6"
+# Builds the archive fixtures for the attachment worker tests.
+zip = { version = "9", default-features = false }
 
 [profile.release]
 strip = true

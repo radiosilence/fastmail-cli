@@ -304,9 +304,9 @@ jobs:
       # The image bundles shellcheck, which checks the `run:` scripts.
       - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
 
-  # Blocking. The advisories already in the lockfile are acknowledged in
-  # .cargo/audit.toml, each with why it does not reach this build, so this
-  # fails on anything new.
+  # Blocking: any vulnerability advisory against the lockfile fails it. One
+  # that does not reach this build can be acknowledged in a .cargo/audit.toml
+  # `[advisories] ignore` list, each entry with the reason.
   #
   # cargo-audit run directly: its exit code is the gate. Unsound and
   # unmaintained advisories are printed as warnings and do not fail it; a
@@ -327,14 +327,10 @@ jobs:
       - run: cargo audit
 
   # The Linux binaries, in release, once: the image is built from them and a
-  # release attaches them. Built on the runners, each on its own architecture,
-  # with the Rust cache.
-  #
-  # The runners are pinned rather than -latest, and that is load-bearing: the
-  # image's distroless base must have at least the glibc these link against,
-  # since symbol versioning is forward-compatible only and a binary built
-  # against a newer glibc links fine and dies at exec time. cc-debian13 is
-  # 2.41, which makes 24.04 (2.39) the newest usable runner.
+  # release attaches them. Static musl builds on the runners, each on its own
+  # architecture, with the Rust cache. Static, so they run on any Linux and in
+  # a `scratch` image, which has no libc to match. The runners are pinned so a
+  # runner image change cannot change the release build unannounced.
   linux-build:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
@@ -348,26 +344,37 @@ jobs:
         include:
           - name: linux-x86_64
             runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
           - name: linux-aarch64
             runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
           shared-key: ${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      # clang and cmake are for the kreuzberg / bundled-pdfium native build.
+      # musl-tools for the static target; cmake and clang for the C builds
+      # under rustls (aws-lc-sys) and mimalloc.
       - name: Install build deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools musl-dev clang cmake pkg-config
       # Tarred, because an artifact does not keep the executable bit; the
-      # tarball is the release's download as it stands.
+      # tarball is the release's download as it stands. A binary that asks
+      # for a dynamic loader (an INTERP header) would not start in the
+      # `scratch` image, so the build fails on one here rather than there.
       - run: |
-          cargo build --release --locked
-          tar -czvf fastmail-cli-${{ matrix.name }}.tar.gz -C target/release fastmail
+          cargo build --release --locked --target ${{ matrix.target }}
+          bin=target/${{ matrix.target }}/release/fastmail
+          if readelf -l "$bin" | grep -q INTERP; then
+            echo "::error::$bin is dynamically linked"
+            exit 1
+          fi
+          tar -czvf fastmail-cli-${{ matrix.name }}.tar.gz -C target/${{ matrix.target }}/release fastmail
       # A release keeps its tarballs long enough for a late re-run of a failed
       # publish to find them.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -377,8 +384,8 @@ jobs:
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 7 }}
 
   # The binaries above in the runtime image, run once per architecture to prove
-  # the image starts: the base supplies the loader, libc and C++ runtime that
-  # pdfium needs, which no other job checks. arm64 runs under QEMU, which costs
+  # the image starts with only what the Dockerfile copies in, which no other
+  # job checks. arm64 runs under QEMU, which costs
   # seconds for `--version`. Pushes nothing, so it holds no token that can.
   image:
     name: Container image

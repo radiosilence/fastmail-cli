@@ -1,0 +1,1 @@
+- **Documents inside archives are read.** Text extraction of a ZIP, TAR or 7z attachment now includes the text of the PDFs, Office files and other documents it holds, each under a `=== path ===` heading, where before it listed them by name only.

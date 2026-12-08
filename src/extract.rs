@@ -7,11 +7,11 @@
 //! image behind it.
 //!
 //! When [`isolate`] has been called, as the binary does, both run in a child
-//! process. kreuzberg parses PDFs with pdfium, which is C++, behind a
-//! process-global lock: in-process, a hang holds that lock forever and an abort
-//! takes the server down. Decompression is the other hazard. An Office file, an
-//! archive or a PNG can inflate to many times its size, and in a child that
-//! memory belongs to a process the kernel kills first, not to the server.
+//! process. A parser fed a crafted document can hang, abort or allocate without
+//! bound, and in a child each of those ends the child rather than the server.
+//! Decompression is the common case of the last: an Office file, an archive or
+//! a PNG can inflate to many times its size, and in a child that memory belongs
+//! to a process the kernel kills first.
 //!
 //! The child is not a sandbox against code execution. It runs as the same
 //! user; its environment is cleared, so it holds no credentials of its own.
@@ -37,7 +37,7 @@ static RESIZERS: Semaphore = Semaphore::const_new(2);
 /// ends. Time spent waiting for a free slot is not counted.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Most output read back from one child. kreuzberg's own output limit
+/// Most output read back from one child. xberg's own output limit
 /// (`SecurityLimits::max_content_size`) is the same, so this only bounds a
 /// child that misbehaves.
 const MAX_OUTPUT_BYTES: usize = 100 * 1024 * 1024;
@@ -47,9 +47,9 @@ const MAX_REASON_BYTES: u64 = 4096;
 
 struct Worker {
     exe: PathBuf,
-    /// TMPDIR for the child. kreuzberg unpacks its bundled pdfium library into
-    /// the temp directory and trusts a file already there, so a shared `/tmp`
-    /// would let another local user plant one.
+    /// TMPDIR for the child. Anything the extractor writes as scratch space
+    /// stays where only this user can read or replace it, rather than in a
+    /// shared `/tmp`.
     tmp: PathBuf,
 }
 
@@ -236,12 +236,40 @@ async fn run_worker(worker: &Worker, args: &[&str], input: &[u8]) -> anyhow::Res
 }
 
 async fn extract_in_process(bytes: &[u8], mime: &str) -> String {
-    let config = kreuzberg::ExtractionConfig::default();
-    match kreuzberg::extract_bytes(bytes, mime, &config).await {
-        Ok(result) => result.content.trim().to_string(),
+    let config = xberg::ExtractionConfig::default();
+    let input = xberg::ExtractInput::from_bytes(bytes, mime, None);
+    match xberg::extract(input, &config).await {
+        Ok(output) => {
+            let mut parts = Vec::new();
+            for doc in &output.results {
+                document_text(doc, &mut parts);
+            }
+            parts.join("\n\n")
+        }
         Err(e) => {
-            tracing::debug!("kreuzberg extraction of {mime} failed: {e}");
+            tracing::debug!("xberg extraction of {mime} failed: {e}");
             String::new()
+        }
+    }
+}
+
+/// A document's text, then that of each document an archive holds under a
+/// heading naming its path. Plain-text members are already in the archive's
+/// own text under the same heading, so they are not repeated.
+fn document_text(doc: &xberg::ExtractedDocument, parts: &mut Vec<String>) {
+    let own = doc.content.trim();
+    if !own.is_empty() {
+        parts.push(own.to_string());
+    }
+    for entry in doc.children.iter().flatten() {
+        let heading = format!("=== {} ===", entry.path);
+        if doc.content.contains(&heading) {
+            continue;
+        }
+        let mut nested = Vec::new();
+        document_text(&entry.result, &mut nested);
+        if !nested.is_empty() {
+            parts.push(format!("{heading}\n{}", nested.join("\n\n")));
         }
     }
 }
