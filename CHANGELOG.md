@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.11.0
+
+### Changed
+
+- **Static Linux binaries and a `scratch` image.** The Linux release binaries are built for musl and statically linked, so they run on any Linux regardless of its libc. The container image is now `scratch` with the CA bundle, a home for uid 65532 and a writable `/tmp`, rather than distroless with glibc; the binary is at `/fastmail`.
+- **Text extraction moves from kreuzberg to xberg.** kreuzberg continues as xberg; PDFs are now read by its native Rust parser rather than a bundled pdfium, so extracted PDF text may differ. The move also brings `zip` 9, `calamine` 0.39 and `sevenz-rust2` 0.27, clearing the advisories that were previously acknowledged as not reaching this build.
+
+### Fixed
+
+- **Documents inside archives are read.** Text extraction of a ZIP, TAR or 7z attachment now includes the text of the PDFs, Office files and other documents it holds, each under a `=== path ===` heading, where before it listed them by name only.
+
+### Internal
+
+- **Tasks are mise file tasks.** `just` is gone: each task is a script under `mise-tasks/`, listed by `mise tasks`, with its arguments in `mise run <task> --help`.
+
 ## 3.10.4
 
 ### Internal
