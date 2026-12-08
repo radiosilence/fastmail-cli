@@ -3,3 +3,12 @@ rust = { version = "latest", components = "rustfmt,clippy" }
 lefthook = "latest"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
+
+# Shared with radiosilence's other repositories, from radiosilence/repo-tools at
+# a pinned commit.
+[tasks.changelog]
+file = "https://raw.githubusercontent.com/radiosilence/repo-tools/27fd27f74bee275ab43a87316dcc5c34855fe5c4/tasks/changelog"
+[tasks.unreleased]
+file = "https://raw.githubusercontent.com/radiosilence/repo-tools/27fd27f74bee275ab43a87316dcc5c34855fe5c4/tasks/unreleased"
+[tasks.release]
+file = "https://raw.githubusercontent.com/radiosilence/repo-tools/27fd27f74bee275ab43a87316dcc5c34855fe5c4/tasks/release"
