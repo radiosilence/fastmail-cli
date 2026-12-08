@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.10.4
+
+### Internal
+
+- **Cargo dependencies updated.** `cargo update` moves 11 crate(s) to their newest releases: `block-buffer`, `borsh`, `getrandom`, `html-to-markdown-rs`, `hyper`, `memchr`, `r-efi`, `serde_json`, `signal-hook-registry`, `simd_cesu8`, `sync_wrapper`. `zip` stays at 8.6, since 9.9 breaks `kreuzberg` 4.10.4.
+
 ## 3.10.3
 
 ### Security
