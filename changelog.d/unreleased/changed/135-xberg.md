@@ -1,0 +1,1 @@
+- **Text extraction moves from kreuzberg to xberg.** kreuzberg continues as xberg; PDFs are now read by its native Rust parser rather than a bundled pdfium, so extracted PDF text may differ. The move also brings `zip` 9, `calamine` 0.39 and `sevenz-rust2` 0.27, clearing the advisories that were previously acknowledged as not reaching this build.
