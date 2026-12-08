@@ -19,11 +19,10 @@
 #   - /etc/ssl/certs/ca-certificates.crt — reqwest resolves roots through
 #     rustls-native-certs, which reads the system trust store rather than
 #     carrying its own. Without it every TLS handshake fails.
-#   - libstdc++ / libgcc_s / libc — kreuzberg embeds pdfium and dlopens it at
-#     runtime, so a dynamic loader and the C++ runtime have to be present.
-#     That extract-and-dlopen is also why a fully static musl build is out.
+#   - libgcc_s / libc — the binary is linked dynamically against glibc, so a
+#     dynamic loader and the unwinder have to be present.
 #   - A home the runtime user owns, and a writable /tmp — attachment
-#     extraction, pdfium included, runs in a worker given a private temp
+#     extraction runs in a worker given a private temp
 #     directory in the user's cache, falling back to one under /tmp (see
 #     `isolate` in src/extract.rs for the order and the checks).
 #

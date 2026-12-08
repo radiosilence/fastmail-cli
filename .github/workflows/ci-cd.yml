@@ -304,9 +304,9 @@ jobs:
       # The image bundles shellcheck, which checks the `run:` scripts.
       - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
 
-  # Blocking. The advisories already in the lockfile are acknowledged in
-  # .cargo/audit.toml, each with why it does not reach this build, so this
-  # fails on anything new.
+  # Blocking: any vulnerability advisory against the lockfile fails it. One
+  # that does not reach this build can be acknowledged in a .cargo/audit.toml
+  # `[advisories] ignore` list, each entry with the reason.
   #
   # cargo-audit run directly: its exit code is the gate. Unsound and
   # unmaintained advisories are printed as warnings and do not fail it; a
@@ -360,7 +360,8 @@ jobs:
           shared-key: ${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      # clang and cmake are for the kreuzberg / bundled-pdfium native build.
+      # cmake and a C compiler are for the native builds under rustls (aws-lc-sys)
+      # and mimalloc.
       - name: Install build deps
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake pkg-config
       # Tarred, because an artifact does not keep the executable bit; the
@@ -377,8 +378,8 @@ jobs:
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 7 }}
 
   # The binaries above in the runtime image, run once per architecture to prove
-  # the image starts: the base supplies the loader, libc and C++ runtime that
-  # pdfium needs, which no other job checks. arm64 runs under QEMU, which costs
+  # the image starts: the base supplies the loader and the shared libraries the
+  # binary links against, which no other job checks. arm64 runs under QEMU, which costs
   # seconds for `--version`. Pushes nothing, so it holds no token that can.
   image:
     name: Container image

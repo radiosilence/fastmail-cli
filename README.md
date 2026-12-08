@@ -17,7 +17,7 @@ CLI for Fastmail's JMAP API. Read, search, send, manage and *watch* email from y
 | **Bulk sweeps**       | Move, mark read or mark spam everything a filter matches, previewed with a count and sample first (MCP) |
 | **Real-time**         | `fastmail watch` streams arriving mail as NDJSON over JMAP push, with a polling fallback; also a GraphQL subscription over SSE |
 | **Contacts**          | Search, create, update, delete via CardDAV |
-| **Attachments**       | Download, upload, extract text from 56 formats via [kreuzberg](https://github.com/kreuzberg-dev/kreuzberg), resize images to a byte budget, read attached emails; import `.eml` files (MCP) |
+| **Attachments**       | Download, upload, extract text from documents via [xberg](https://github.com/xberg-io/xberg), resize images to a byte budget, read attached emails; import `.eml` files (MCP) |
 | **Masked Email**      | List, create (with a prefix), enable, disable, delete, edit notes |
 | **MCP Server**        | Two tools over one GraphQL schema: a whole question in one query, with nested fields batched into single JMAP calls |
 | **HTTP**              | Streamable-HTTP MCP, plain GraphQL and a GraphiQL IDE on one port; per-request credential headers for hosting it for several users |
@@ -367,7 +367,7 @@ fastmail download EMAIL_ID --format json
 fastmail download EMAIL_ID --max-size 500K
 ```
 
-Text extraction uses [kreuzberg](https://github.com/kreuzberg-dev/kreuzberg) and supports 56 formats:
+Text extraction uses [xberg](https://github.com/xberg-io/xberg) and covers, among others:
 
 - **Documents**: PDF, DOC, DOCX, ODT, RTF
 - **Spreadsheets**: XLS, XLSX, ODS, CSV, TSV

@@ -35,7 +35,7 @@ pub fn parse_addresses(input: &str) -> Vec<EmailAddress> {
         .collect()
 }
 
-/// Check if filename has an image extension (used to skip kreuzberg for images)
+/// Check if filename has an image extension (used to skip text extraction for images)
 pub(crate) fn is_image_extension(filename: &str) -> bool {
     let ext = Path::new(filename)
         .extension()
@@ -123,7 +123,7 @@ pub fn mime_from_filename(filename: &str) -> String {
         "pod" => "text/x-pod",
         "mdoc" => "text/troff",
         "troff" => "text/troff",
-        // Default - let kreuzberg figure it out
+        // Default - let xberg detect the type
         _ => "application/octet-stream",
     }
     .to_string()
