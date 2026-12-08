@@ -1,0 +1,1 @@
+- **Spreadsheet and archive attachments return no text.** kreuzberg's `excel` and `archives` features are off until it builds on calamine and sevenz-rust2 releases without known vulnerabilities ([#133](https://github.com/radiosilence/fastmail-cli/issues/133)).
