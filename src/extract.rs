@@ -239,16 +239,37 @@ async fn extract_in_process(bytes: &[u8], mime: &str) -> String {
     let config = xberg::ExtractionConfig::default();
     let input = xberg::ExtractInput::from_bytes(bytes, mime, None);
     match xberg::extract(input, &config).await {
-        Ok(output) => output
-            .results
-            .iter()
-            .map(|doc| doc.content.trim())
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n"),
+        Ok(output) => {
+            let mut parts = Vec::new();
+            for doc in &output.results {
+                document_text(doc, &mut parts);
+            }
+            parts.join("\n\n")
+        }
         Err(e) => {
             tracing::debug!("xberg extraction of {mime} failed: {e}");
             String::new()
+        }
+    }
+}
+
+/// A document's text, then that of each document an archive holds under a
+/// heading naming its path. Plain-text members are already in the archive's
+/// own text under the same heading, so they are not repeated.
+fn document_text(doc: &xberg::ExtractedDocument, parts: &mut Vec<String>) {
+    let own = doc.content.trim();
+    if !own.is_empty() {
+        parts.push(own.to_string());
+    }
+    for entry in doc.children.iter().flatten() {
+        let heading = format!("=== {} ===", entry.path);
+        if doc.content.contains(&heading) {
+            continue;
+        }
+        let mut nested = Vec::new();
+        document_text(&entry.result, &mut nested);
+        if !nested.is_empty() {
+            parts.push(format!("{heading}\n{}", nested.join("\n\n")));
         }
     }
 }

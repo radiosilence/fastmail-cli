@@ -37,7 +37,7 @@ fastmail download abc123 --max-size 800K -o ~/Downloads
 
 **`raw`** (default): Saves attachment files to disk as-is.
 
-**`json`**: Extracts text from attachments using xberg (PDF, DOCX, XLSX, ODT, EPUB, email and archives, among others). Returns structured JSON with content and detected language — useful for agents that need to read document contents without saving files.
+**`json`**: Extracts text from attachments using xberg (PDF, DOCX, XLSX, ODT, EPUB, email and archives, among others). Returns structured JSON with the text, including that of documents inside ZIP and other archives — useful for agents that need to read document contents without saving files.
 
 ## Workflow: Find Emails with Attachments Then Download
 

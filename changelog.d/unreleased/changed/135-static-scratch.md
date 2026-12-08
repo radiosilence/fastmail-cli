@@ -1,0 +1,1 @@
+- **Static Linux binaries and a `scratch` image.** The Linux release binaries are built for musl and statically linked, so they run on any Linux regardless of its libc. The container image is now `scratch` with the CA bundle, a home for uid 65532 and a writable `/tmp`, rather than distroless with glibc; the binary is at `/fastmail`.
