@@ -1,0 +1,1 @@
+- **Pull requests run the checks on Linux and build nothing.** A PR no longer builds the Linux binaries, the image or, for a release, the macOS binary. Main builds all of them whenever the code changes, the macOS one unsigned outside a release, so a break on either platform shows before a release depends on it.
