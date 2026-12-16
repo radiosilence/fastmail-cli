@@ -12,9 +12,9 @@ name: CI/CD
 # moves the image's `main` tag onto it; a push that changes the version also
 # releases: the image's version tags and `latest`, then the GitHub release
 # with the binaries. The Linux binaries are built once, in `linux-build`: the
-# image holds them and the release attaches them. The macOS binary, which CI
-# has no use for, builds alongside the checks on a release and publishes
-# nothing; the publishing waits for both.
+# image holds them and the release attaches them. The macOS binary builds
+# alongside the checks, signed only on a release. A pull request builds none
+# of them.
 on:
   push:
     branches: [main]
@@ -129,7 +129,7 @@ jobs:
           fi
           # Whether this run releases, the one answer every release job reads.
           # A pull request: a release PR (branch `release-v*`, or a version
-          # change), which runs everything. A push to main: it changes the
+          # change), which runs every check. A push to main: it changes the
           # version (against the commit before, not the diff base) and that
           # version is not out yet, so a push landing while a release runs does
           # not release that version a second time. A manual
@@ -178,11 +178,10 @@ jobs:
             # Anything cargo compiles or that decides how. askama compiles
             # templates/ into the binary.
             touches '^src/|^tests/|^templates/|^Cargo\.(toml|lock)$|^build\.rs$|^\.cargo/|^rust-toolchain'"$github" || rust=false
-            # The image is the Linux binaries in a runtime layer. Check already
-            # covers the code, so a pull request builds the binaries and the
-            # image only when the recipe changed; main whenever what they
-            # contain did, since CD ships them.
-            if [ "$EVENT" = "pull_request" ] || [ "$rust" = false ]; then
+            # The release binaries, and the image that copies the Linux ones
+            # in: built whenever the code or the recipe changed, since CD
+            # ships them.
+            if [ "$rust" = false ]; then
               touches '^Dockerfile$'"$github" || docker=false
             fi
             touches '^\.github/(workflows|actions)/' || workflows=false
@@ -193,6 +192,12 @@ jobs:
               touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
             [ "$(grep -cE '^changelog\.d/|^CHANGELOG\.md$|^mise\.toml$|^\.github/' <<< "$files")" -gt 0 ] || changelog=false
+          fi
+          # A pull request is for review and main is where a change is tested:
+          # a pull request runs the checks on Linux and builds nothing. What
+          # breaks only in a build is found on main and fixed forward.
+          if [ "$EVENT" = "pull_request" ]; then
+            docker=false
           fi
           {
             echo "rust=$rust"
@@ -570,30 +575,24 @@ jobs:
           fi
           docker buildx imagetools create "${tags[@]}" "$IMAGE:$GITHUB_SHA"
 
-  # The Apple silicon binary, Developer ID signed and notarised, so the tarball
-  # runs from a browser download without clearing quarantine. Nothing here is
-  # Apple-specific and Check covers the code on Linux, so an ordinary pull
-  # request or a push that does not release never takes one of the account's
-  # few macOS runners.
+  # The Apple silicon binary, built on main beside the Linux ones so a break on
+  # macOS shows before a release depends on it, and never on a pull request:
+  # the account's macOS runners are few.
   #
-  # A release pull request builds it unsigned, so a broken macOS build fails
-  # before the version merges rather than half way through publishing it. The
-  # release itself signs and uploads it; signing is mandatory there, since the
-  # notarise action fails when its secrets are missing rather than letting an
-  # unsigned binary ship. Started by `changes` rather than after `Checks`: it
-  # is the longest job in a release and publishes nothing.
-  #
-  # Also runs on the schedule, compiling without signing or uploading, because
-  # this is the only macOS cache in the pipeline and releases are rare enough
-  # that it would otherwise always have expired by the time one goes out.
+  # A release signs it with a Developer ID, notarises and uploads it, so
+  # the tarball runs from a browser download without clearing quarantine.
+  # Signing is mandatory there, since the notarise action fails when its
+  # secrets are missing rather than letting an unsigned binary ship. Started
+  # by `changes` rather than after `Checks`: it is the longest job in a
+  # release and publishes nothing.
   darwin-build:
     name: Build (darwin-aarch64)
     runs-on: macos-latest
     timeout-minutes: 60
     needs: [changes, make-room]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.release == 'true' || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.docker == 'true' }}
     env:
-      SHIP: ${{ github.event_name != 'pull_request' && needs.changes.outputs.release == 'true' }}
+      SHIP: ${{ needs.changes.outputs.release == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
