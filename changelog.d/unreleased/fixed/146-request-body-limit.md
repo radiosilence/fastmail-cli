@@ -1,0 +1,1 @@
+- **The HTTP server accepts attachments up to the documented 25 MB.** Requests to `/mcp` were refused above 4 MB and those to `/graphql` above 2 MB, so larger inline attachments never reached the size check.

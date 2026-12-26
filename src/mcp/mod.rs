@@ -795,6 +795,51 @@ pub struct HttpSurfaces {
     pub browser: bool,
 }
 
+/// Largest request body any endpoint accepts: a message's full attachment
+/// allowance as base64, and 1 MiB for the query and JSON around it.
+const MAX_REQUEST_BYTES: usize = graphql::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + 1024 * 1024;
+
+/// The API routes: MCP at `/mcp` and, with `graphql`, GraphQL over HTTP.
+///
+/// rmcp and axum each cap request bodies separately, at 4 MB and 2 MB unless
+/// told otherwise, so the limit is set on both.
+fn api_routes(mcp: &FastmailMcp, graphql: bool) -> axum::Router<FastmailMcp> {
+    use rmcp::transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+    };
+
+    // rmcp's own Host allowlist is off because `guarded` decides for every
+    // route rather than only /mcp, knows the hosts `--allowed-host` adds, and
+    // stays out of the way of a server with no local credentials.
+    //
+    // rmcp is deliberately not handed the shutdown token: cancelling it aborts
+    // tool calls in flight at once. Its sessions instead end with the process,
+    // so a tool call gets the same grace period as any other request.
+    let config = StreamableHttpServerConfig::default()
+        .disable_allowed_hosts()
+        .with_max_request_body_bytes(MAX_REQUEST_BYTES);
+    let service = StreamableHttpService::new(
+        {
+            let template = mcp.clone();
+            move || Ok(template.clone())
+        },
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+
+    let router = axum::Router::new().nest_service("/mcp", service);
+    if !graphql {
+        return router;
+    }
+    router
+        .route("/graphql", axum::routing::post(graphql_endpoint))
+        .route(
+            "/graphql/stream",
+            axum::routing::post(graphql_stream_endpoint),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+}
+
 /// Run the HTTP server on `addr`: MCP streamable-HTTP at `/mcp`, plus whichever
 /// of [`HttpSurfaces`] is enabled.
 ///
@@ -812,10 +857,6 @@ pub async fn run_http_server(
     surfaces: HttpSurfaces,
     allowed_hosts: &[String],
 ) -> anyhow::Result<()> {
-    use rmcp::transport::streamable_http_server::{
-        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
-    };
-
     // Installed before anything slow, so a SIGTERM during start-up is not lost:
     // as PID 1 it would otherwise be ignored.
     let mut signals = ShutdownSignals::install()?;
@@ -823,33 +864,11 @@ pub async fn run_http_server(
     // One shared instance (shared schema + client cache) cloned into each session
     // and used as the axum state for the GraphQL routes.
     let mcp = FastmailMcp::http();
-    // rmcp's own Host allowlist is off because `guarded` decides for every
-    // route rather than only /mcp, knows the hosts `--allowed-host` adds, and
-    // stays out of the way of a server with no local credentials.
-    //
-    // rmcp is deliberately not handed the shutdown token: cancelling it aborts
-    // tool calls in flight at once. Its sessions instead end with the process,
-    // so a tool call gets the same grace period as any other request.
-    let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
-    let service = StreamableHttpService::new(
-        {
-            let template = mcp.clone();
-            move || Ok(template.clone())
-        },
-        Arc::new(LocalSessionManager::default()),
-        config,
-    );
-
-    let mut router = axum::Router::new().nest_service("/mcp", service);
+    let graphql = surfaces.graphql || surfaces.graphiql;
+    let mut router = api_routes(&mcp, graphql);
     tracing::info!("MCP streamable-HTTP listening on http://{addr}/mcp");
 
-    if surfaces.graphql || surfaces.graphiql {
-        router = router
-            .route("/graphql", axum::routing::post(graphql_endpoint))
-            .route(
-                "/graphql/stream",
-                axum::routing::post(graphql_stream_endpoint),
-            );
+    if graphql {
         tracing::info!("GraphQL endpoint on http://{addr}/graphql");
         tracing::info!("GraphQL subscriptions (SSE) on http://{addr}/graphql/stream");
     }
@@ -1448,6 +1467,48 @@ mod tests {
             .await
             .unwrap()
             .status()
+    }
+
+    /// Neither request needs a token, so nothing here reaches Fastmail.
+    #[tokio::test]
+    async fn every_endpoint_accepts_a_full_attachment_allowance() {
+        let mcp = hosted_server();
+        let router = api_routes(&mcp, true).with_state(mcp);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let padding = "A".repeat(graphql::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4);
+        let query = serde_json::json!({
+            "query": "{ __schema { queryType { name } } }",
+            "variables": { "padding": padding },
+        });
+        let initialize = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "_meta": { "padding": padding },
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" },
+            },
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (path, body) in [
+            ("/graphql", &query),
+            ("/graphql/stream", &query),
+            ("/mcp", &initialize),
+        ] {
+            let response = client
+                .post(format!("{base}{path}"))
+                .header(http::header::ACCEPT, "application/json, text/event-stream")
+                .json(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), http::StatusCode::OK, "{path}");
+        }
     }
 
     /// A server holding no credentials of its own, as the hosted image does.
