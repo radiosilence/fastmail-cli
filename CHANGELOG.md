@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.11.2
+
+### Fixed
+
+- **The HTTP server accepts attachments up to the documented 25 MB.** Requests to `/mcp` were refused above 4 MB and those to `/graphql` above 2 MB, so larger inline attachments never reached the size check.
+
+### Internal
+
+- **Pull requests run the checks on Linux and build nothing.** A PR no longer builds the Linux binaries, the image or, for a release, the macOS binary. Main builds all of them whenever the code changes, the macOS one unsigned outside a release, so a break on either platform shows before a release depends on it.
+- **Dependencies are updated.** Every crate moves to its newest compatible release that is at least three days old.
+- **Pull requests skip the security audit.** Pull requests run formatting, lint and tests; the security audit runs on `main`.
+- **Git hooks shared from repo-tools.** `hk.pkl` replaces `lefthook.yml` and amends the hooks every Rust repository uses, so a fix to them reaches this one without a pull request. Commits now set unstaged changes aside while formatting, and check staged workflows and scripts with actionlint and shellcheck. Run `mise run setup:hooks` to install them.
+- **Dependencies and GitHub Actions are updated.** Each moves to a release at least three days old, and both workflows pin the same `mise-action`.
+
 ## 3.11.1
 
 ### Internal
