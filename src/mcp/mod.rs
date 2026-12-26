@@ -799,6 +799,50 @@ pub struct HttpSurfaces {
 /// allowance as base64, and 1 MiB for the query and JSON around it.
 const MAX_REQUEST_BYTES: usize = graphql::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + 1024 * 1024;
 
+/// Largest request body read before its token is checked. Handshakes,
+/// introspection and ordinary queries fit well inside it.
+const MAX_UNCHECKED_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Refuse a large body, unread, unless Fastmail accepts the request's token.
+///
+/// The endpoints hold a whole body in memory before they look at the token, so
+/// without this anyone reaching the port could occupy [`MAX_REQUEST_BYTES`]
+/// per request. A body of undeclared length counts as large.
+async fn check_token_before_large_body(
+    axum::extract::State(mcp): axum::extract::State<FastmailMcp>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::body::HttpBody;
+    use axum::response::IntoResponse;
+
+    let small = request
+        .body()
+        .size_hint()
+        .upper()
+        .is_some_and(|bytes| bytes <= MAX_UNCHECKED_BYTES);
+    if small {
+        return next.run(request).await;
+    }
+    let Some(token) = resolve_token(Some(request.headers()), mcp.default_token.as_deref()) else {
+        return (
+            http::StatusCode::UNAUTHORIZED,
+            format!("A request this large needs a Fastmail token in {TOKEN_HEADER}."),
+        )
+            .into_response();
+    };
+    match client_for(&mcp.clients, &token).await {
+        Ok(_) => next.run(request).await,
+        Err(e) => {
+            let status = match e.downcast_ref() {
+                Some(crate::error::Error::InvalidToken(_)) => http::StatusCode::UNAUTHORIZED,
+                _ => http::StatusCode::BAD_GATEWAY,
+            };
+            (status, format!("Fastmail authentication failed: {e}")).into_response()
+        }
+    }
+}
+
 /// The API routes: MCP at `/mcp` and, with `graphql`, GraphQL over HTTP.
 ///
 /// rmcp and axum each cap request bodies separately, at 4 MB and 2 MB unless
@@ -827,17 +871,20 @@ fn api_routes(mcp: &FastmailMcp, graphql: bool) -> axum::Router<FastmailMcp> {
         config,
     );
 
-    let router = axum::Router::new().nest_service("/mcp", service);
-    if !graphql {
-        return router;
+    let mut router = axum::Router::new().nest_service("/mcp", service);
+    if graphql {
+        router = router
+            .route("/graphql", axum::routing::post(graphql_endpoint))
+            .route(
+                "/graphql/stream",
+                axum::routing::post(graphql_stream_endpoint),
+            )
+            .layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST_BYTES));
     }
-    router
-        .route("/graphql", axum::routing::post(graphql_endpoint))
-        .route(
-            "/graphql/stream",
-            axum::routing::post(graphql_stream_endpoint),
-        )
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+    router.layer(axum::middleware::from_fn_with_state(
+        mcp.clone(),
+        check_token_before_large_body,
+    ))
 }
 
 /// Run the HTTP server on `addr`: MCP streamable-HTTP at `/mcp`, plus whichever
@@ -1469,14 +1516,92 @@ mod tests {
             .status()
     }
 
-    /// Neither request needs a token, so nothing here reaches Fastmail.
-    #[tokio::test]
-    async fn every_endpoint_accepts_a_full_attachment_allowance() {
+    /// Serve the API routes of a hosted server that already holds `client` for
+    /// the token `tenant-token`, returning its address.
+    async fn serve_api(client: JmapClient) -> std::net::SocketAddr {
         let mcp = hosted_server();
+        mcp.clients.lock().await.insert(
+            "tenant-token".to_string(),
+            CachedClient {
+                client: Arc::new(client),
+                last_used: std::time::Instant::now(),
+            },
+        );
         let router = api_routes(&mcp, true).with_state(mcp);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
+        addr
+    }
+
+    /// The status line answering a POST that declares a body with `framing`
+    /// but never sends any of it.
+    async fn status_before_body(
+        addr: std::net::SocketAddr,
+        path: &str,
+        framing: &str,
+        token: Option<&str>,
+    ) -> String {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let token = token.map_or(String::new(), |t| format!("{TOKEN_HEADER}: {t}\r\n"));
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: {addr}\r\n\
+                     Content-Type: application/json\r\n\
+                     Accept: application/json, text/event-stream\r\n\
+                     {token}{framing}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut status = String::new();
+        BufReader::new(stream).read_line(&mut status).await.unwrap();
+        status
+    }
+
+    #[tokio::test]
+    async fn a_large_body_is_refused_unread_without_a_valid_token() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+        let fastmail = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&fastmail)
+            .await;
+        let revoked = JmapClient::with_test_session(&fastmail.uri());
+        revoked.authenticate().await.unwrap_err();
+        let addr = serve_api(revoked).await;
+
+        let large = format!("Content-Length: {}", MAX_UNCHECKED_BYTES + 1);
+        for path in ["/graphql", "/graphql/stream", "/mcp"] {
+            for framing in [large.as_str(), "Transfer-Encoding: chunked"] {
+                let status = tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    status_before_body(addr, path, framing, None),
+                )
+                .await
+                .expect("answered without waiting for the body");
+                assert!(status.contains("401"), "{path} {framing}: {status}");
+            }
+        }
+        // Once only: refusing a revoked token drops its client.
+        let status = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            status_before_body(addr, "/graphql", &large, Some("tenant-token")),
+        )
+        .await
+        .expect("answered without waiting for the body");
+        assert!(status.contains("401"), "revoked token: {status}");
+    }
+
+    #[tokio::test]
+    async fn every_endpoint_accepts_a_full_attachment_allowance() {
+        let addr = serve_api(JmapClient::with_test_session("http://127.0.0.1:1")).await;
+        let base = format!("http://{addr}");
 
         let padding = "A".repeat(graphql::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4);
         let query = serde_json::json!({
@@ -1503,6 +1628,7 @@ mod tests {
             let response = client
                 .post(format!("{base}{path}"))
                 .header(http::header::ACCEPT, "application/json, text/event-stream")
+                .header(TOKEN_HEADER, "tenant-token")
                 .json(body)
                 .send()
                 .await

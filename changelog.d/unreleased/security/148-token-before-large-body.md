@@ -1,0 +1,1 @@
+- **Large HTTP requests need a valid token before they are read.** The server held a whole request in memory before looking at its token, so anyone reaching the port could occupy about 34 MB per request. Above 2 MB, or with no declared length, the token is now checked with Fastmail first.
