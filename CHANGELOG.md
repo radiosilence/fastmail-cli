@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.11.3
+
+### Security
+
+- **Large HTTP requests need a valid token.** The server held a whole request in memory before looking at its token, so anyone reaching the port could occupy about 34 MB per request. Past the first 2 MB, the token is now checked with Fastmail before any more is kept.
+
 ## 3.11.2
 
 ### Fixed
