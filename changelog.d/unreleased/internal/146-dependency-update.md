@@ -1,0 +1,1 @@
+- **Dependencies and GitHub Actions are updated.** Each moves to a release at least three days old, and both workflows pin the same `mise-action`.

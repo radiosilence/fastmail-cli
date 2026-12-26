@@ -51,7 +51,7 @@ jobs:
           ref: main
           token: ${{ secrets.RELEASE_TOKEN }}
       # Rust from mise.toml, as a contributor's terminal has it.
-      - uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: rust
       - name: Release

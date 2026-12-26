@@ -18,6 +18,7 @@ mod subscription;
 mod tests;
 pub mod types;
 
+pub(crate) use attachments::MAX_ATTACHMENT_BYTES;
 use mutation::MutationRoot;
 use query::QueryRoot;
 use subscription::SubscriptionRoot;
