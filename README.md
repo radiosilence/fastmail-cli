@@ -956,8 +956,8 @@ Fastmail does not offer JMAP's `Blob/get`.
 
 Attachments are capped at 25 MB per message (Fastmail's own limit is 50 MB):
 every inline byte passes through a tool argument, a third larger as base64.
-Over HTTP, a request above 2 MB, or one that does not declare its length, is
-read only once Fastmail has accepted its token.
+Over HTTP, no more than 2 MB of a request is held until Fastmail has accepted
+its token.
 `updateDraft`'s `attachments` replaces the draft's attachments; pass an
 existing one's `blobId` to keep it. Inline images an HTML body refers to are
 kept either way.

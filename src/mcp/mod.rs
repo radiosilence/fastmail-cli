@@ -799,48 +799,85 @@ pub struct HttpSurfaces {
 /// allowance as base64, and 1 MiB for the query and JSON around it.
 const MAX_REQUEST_BYTES: usize = graphql::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + 1024 * 1024;
 
-/// Largest request body read before its token is checked. Handshakes,
+/// How much of a request body is read before its token is checked. Handshakes,
 /// introspection and ordinary queries fit well inside it.
-const MAX_UNCHECKED_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_UNCHECKED_BYTES: usize = 2 * 1024 * 1024;
 
-/// Refuse a large body, unread, unless Fastmail accepts the request's token.
+/// How long a refused upload may take to finish arriving.
+const DISCARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Hold no more than [`MAX_UNCHECKED_BYTES`] of a request until Fastmail has
+/// accepted its token.
 ///
 /// The endpoints hold a whole body in memory before they look at the token, so
 /// without this anyone reaching the port could occupy [`MAX_REQUEST_BYTES`]
-/// per request. A body of undeclared length counts as large.
+/// per request.
+///
+/// A refusal is a 403 rather than a 401, which an MCP client would take as its
+/// own login having failed. The rest of a refused body is read and discarded
+/// first: closing on a client that is still sending resets the connection, and
+/// it never sees the reason.
 async fn check_token_before_large_body(
     axum::extract::State(mcp): axum::extract::State<FastmailMcp>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    use axum::body::HttpBody;
+    use async_graphql::futures_util::{StreamExt, future, stream};
+    use axum::body::{Body, Bytes, HttpBody};
     use axum::response::IntoResponse;
 
-    let small = request
-        .body()
-        .size_hint()
-        .upper()
-        .is_some_and(|bytes| bytes <= MAX_UNCHECKED_BYTES);
-    if small {
+    let declared = request.body().size_hint().upper();
+    if declared.is_some_and(|bytes| bytes <= MAX_UNCHECKED_BYTES as u64) {
         return next.run(request).await;
     }
-    let Some(token) = resolve_token(Some(request.headers()), mcp.default_token.as_deref()) else {
-        return (
-            http::StatusCode::UNAUTHORIZED,
-            format!("A request this large needs a Fastmail token in {TOKEN_HEADER}."),
-        )
-            .into_response();
-    };
-    match client_for(&mcp.clients, &token).await {
-        Ok(_) => next.run(request).await,
-        Err(e) => {
-            let status = match e.downcast_ref() {
-                Some(crate::error::Error::InvalidToken(_)) => http::StatusCode::UNAUTHORIZED,
-                _ => http::StatusCode::BAD_GATEWAY,
-            };
-            (status, format!("Fastmail authentication failed: {e}")).into_response()
+
+    let (parts, body) = request.into_parts();
+    let mut rest = body.into_data_stream();
+    let mut start = Vec::new();
+    while start.len() <= MAX_UNCHECKED_BYTES {
+        match rest.next().await {
+            Some(Ok(chunk)) => start.extend_from_slice(&chunk),
+            Some(Err(e)) => {
+                return (http::StatusCode::BAD_REQUEST, e.to_string()).into_response();
+            }
+            None => {
+                let request = http::Request::from_parts(parts, Body::from(start));
+                return next.run(request).await;
+            }
         }
     }
+
+    let refusal = match resolve_token(Some(&parts.headers), mcp.default_token.as_deref()) {
+        None => (
+            http::StatusCode::FORBIDDEN,
+            format!("A request this large needs a Fastmail token in {TOKEN_HEADER}."),
+        ),
+        Some(token) => match client_for(&mcp.clients, &token).await {
+            Ok(_) => {
+                let start = stream::once(future::ready(Ok(Bytes::from(start))));
+                let body = Body::from_stream(start.chain(rest));
+                return next.run(http::Request::from_parts(parts, body)).await;
+            }
+            Err(e) => (
+                match e.downcast_ref() {
+                    Some(crate::error::Error::InvalidToken(_)) => http::StatusCode::FORBIDDEN,
+                    _ => http::StatusCode::BAD_GATEWAY,
+                },
+                format!("Fastmail authentication failed: {e}"),
+            ),
+        },
+    };
+    drop(start);
+    let discard = async {
+        let mut left = MAX_REQUEST_BYTES;
+        while left > 0
+            && let Some(Ok(chunk)) = rest.next().await
+        {
+            left = left.saturating_sub(chunk.len());
+        }
+    };
+    let _ = tokio::time::timeout(DISCARD_TIMEOUT, discard).await;
+    refusal.into_response()
 }
 
 /// The API routes: MCP at `/mcp` and, with `graphql`, GraphQL over HTTP.
@@ -1534,37 +1571,43 @@ mod tests {
         addr
     }
 
-    /// The status line answering a POST that declares a body with `framing`
-    /// but never sends any of it.
-    async fn status_before_body(
+    /// POST the whole of `body`, then return the status code. Over a bare
+    /// socket, so that a connection reset part way fails the test.
+    async fn post_status(
         addr: std::net::SocketAddr,
         path: &str,
-        framing: &str,
+        body: &str,
+        chunked: bool,
         token: Option<&str>,
-    ) -> String {
+    ) -> u16 {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
         let token = token.map_or(String::new(), |t| format!("{TOKEN_HEADER}: {t}\r\n"));
-        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-        stream
-            .write_all(
-                format!(
-                    "POST {path} HTTP/1.1\r\nHost: {addr}\r\n\
-                     Content-Type: application/json\r\n\
-                     Accept: application/json, text/event-stream\r\n\
-                     {token}{framing}\r\n\r\n"
-                )
-                .as_bytes(),
+        let (framing, body) = if chunked {
+            (
+                "Transfer-Encoding: chunked".to_string(),
+                format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len()),
             )
-            .await
-            .unwrap();
+        } else {
+            (format!("Content-Length: {}", body.len()), body.to_string())
+        };
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\n\
+             Content-Type: application/json\r\n\
+             Accept: application/json, text/event-stream\r\n\
+             {token}{framing}\r\n\r\n{body}"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
         let mut status = String::new();
         BufReader::new(stream).read_line(&mut status).await.unwrap();
-        status
+        status.split(' ').nth(1).unwrap().parse().unwrap()
     }
 
+    const INTROSPECTION: &str = r#"{"query":"{ __schema { queryType { name } } }"}"#;
+
     #[tokio::test]
-    async fn a_large_body_is_refused_unread_without_a_valid_token() {
+    async fn a_large_body_needs_a_valid_token() {
         use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
         let fastmail = MockServer::start().await;
@@ -1576,26 +1619,32 @@ mod tests {
         revoked.authenticate().await.unwrap_err();
         let addr = serve_api(revoked).await;
 
-        let large = format!("Content-Length: {}", MAX_UNCHECKED_BYTES + 1);
+        // Trailing whitespace is valid JSON, so only the size differs.
+        let large = format!("{INTROSPECTION}{}", " ".repeat(4 * MAX_UNCHECKED_BYTES));
         for path in ["/graphql", "/graphql/stream", "/mcp"] {
-            for framing in [large.as_str(), "Transfer-Encoding: chunked"] {
-                let status = tokio::time::timeout(
-                    std::time::Duration::from_secs(10),
-                    status_before_body(addr, path, framing, None),
-                )
-                .await
-                .expect("answered without waiting for the body");
-                assert!(status.contains("401"), "{path} {framing}: {status}");
+            for chunked in [false, true] {
+                let status = post_status(addr, path, &large, chunked, None).await;
+                assert_eq!(status, 403, "{path}, chunked: {chunked}");
             }
         }
         // Once only: refusing a revoked token drops its client.
-        let status = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            status_before_body(addr, "/graphql", &large, Some("tenant-token")),
-        )
-        .await
-        .expect("answered without waiting for the body");
-        assert!(status.contains("401"), "revoked token: {status}");
+        let status = post_status(addr, "/graphql", &large, false, Some("tenant-token")).await;
+        assert_eq!(status, 403, "revoked token");
+
+        let addr = serve_api(JmapClient::with_test_session("http://127.0.0.1:1")).await;
+        for chunked in [false, true] {
+            let status = post_status(addr, "/graphql", &large, chunked, Some("tenant-token")).await;
+            assert_eq!(status, 200, "valid token, chunked: {chunked}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_small_body_needs_no_token_however_it_is_framed() {
+        let addr = serve_api(JmapClient::with_test_session("http://127.0.0.1:1")).await;
+        for chunked in [false, true] {
+            let status = post_status(addr, "/graphql", INTROSPECTION, chunked, None).await;
+            assert_eq!(status, 200, "chunked: {chunked}");
+        }
     }
 
     #[tokio::test]
