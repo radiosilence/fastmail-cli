@@ -24,10 +24,9 @@ on:
   # longer than that between bursts of work. The first push back then compiles
   # ~200 crates from cold on every runner, which is the slow build people
   # notice. Building twice a week on main keeps the entries alive and re-saves
-  # the release builds' against the current Cargo.lock (Check's is saved by a
-  # push alone), so the cost lands on a schedule rather than on whoever opens
-  # the next pull request. A scheduled run checks and builds everything and
-  # delivers nothing.
+  # them against the current Cargo.lock, so the cost lands on a schedule rather
+  # than on whoever opens the next pull request. A scheduled run checks and
+  # builds everything and delivers nothing.
   schedule:
     - cron: "0 6 * * 1,4"
   # Releases whatever version is not yet released: how a failed release is
@@ -258,23 +257,25 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - id: cache
-        # Restores target/ and the crate's incremental state, for the commands
-        # called as `mbx`. Only a passing push to main saves them; pull
-        # requests, scheduled runs and manual ones restore.
-        uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          version: "2.6.1"
+          shared-key: check
+          # Branch-scoped caches aren't readable from other branches, so a PR
+          # saving here only evicts the main entry every PR restores from.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # A failing check would otherwise leave the cache unsaved.
+          cache-on-failure: true
       - name: Check formatting
         run: cargo fmt -- --check
-      # --all-targets so the tests are linted too. No separate build:
-      # `mbx test` compiles the binary as well. Each check runs however an
+      # --all-targets so the tests are linted too. No separate `cargo build`:
+      # `cargo test` compiles the binary as well. Each check runs however an
       # earlier one went, so one push reports every failure.
       - name: Clippy
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
-        run: mbx clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Run tests
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
-        run: mbx test --locked
+        run: cargo test --locked
 
   # CHANGELOG.md is generated from changelog.d/ (mise run changelog). A pull
   # request adds fragments without regenerating it, so only its fragments and
