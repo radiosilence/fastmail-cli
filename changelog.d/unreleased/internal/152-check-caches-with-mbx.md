@@ -1,0 +1,1 @@
+- **The Check job caches with mr boxington.** It replaces rust-cache there and also carries this crate's own build and incremental state from one run to the next. The release builds keep rust-cache.
