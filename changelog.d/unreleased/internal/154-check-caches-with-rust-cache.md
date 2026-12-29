@@ -1,0 +1,1 @@
+- **The Check job caches with rust-cache again.** mr boxington took longer on a release commit (136 s against 81 s and 94 s) and stored up to 2.7 GB for each set of dependencies and manifests, against 1 GB. It remains the cache for local builds.
