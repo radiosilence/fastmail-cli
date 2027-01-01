@@ -60,7 +60,7 @@ jobs:
 
   changes:
     name: Changes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -216,7 +216,7 @@ jobs:
   # that can cancel runs.
   make-room:
     name: Make room for the release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     needs: changes
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.changes.outputs.release == 'true'
@@ -246,13 +246,13 @@ jobs:
 
   check:
     name: Check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: rustfmt, clippy
@@ -283,7 +283,7 @@ jobs:
   # release does, must write exactly what the fragments make.
   changelog:
     name: Changelog
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: changes
     if: needs.changes.outputs.changelog == 'true'
     timeout-minutes: 5
@@ -291,7 +291,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
       - env:
@@ -306,7 +306,7 @@ jobs:
 
   actionlint:
     name: Actionlint
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: changes
     if: needs.changes.outputs.workflows == 'true'
     timeout-minutes: 5
@@ -326,7 +326,7 @@ jobs:
   # failing the job after a clean audit.
   audit:
     name: Security Audit
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.deps == 'true'
     timeout-minutes: 15
@@ -361,7 +361,7 @@ jobs:
             target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
@@ -400,7 +400,7 @@ jobs:
   # seconds for `--version`. Pushes nothing, so it holds no token that can.
   image:
     name: Container image
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [changes, linux-build]
     if: ${{ !cancelled() && needs.linux-build.result == 'success' }}
     timeout-minutes: 15
@@ -430,7 +430,7 @@ jobs:
   # no rebuild. No layer cache: the image is one COPY onto the base.
   image-push:
     name: Container image (push commit)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [changes, linux-build]
     if: ${{ !cancelled() && needs.linux-build.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     timeout-minutes: 15
@@ -470,7 +470,7 @@ jobs:
   # does not touch and pass; anything failed or cancelled fails it.
   checks:
     name: Checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     needs: [changes, check, changelog, actionlint, audit, linux-build, image, image-push, darwin-build]
     if: always()
@@ -495,7 +495,7 @@ jobs:
   # runs; `sha-<short>` names it for good.
   image-main:
     name: Container image (main)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     needs: [changes, checks, image-push]
     if: ${{ !cancelled() && needs.checks.result == 'success' && needs.image-push.result == 'success' }}
@@ -591,7 +591,7 @@ jobs:
       SHIP: ${{ needs.changes.outputs.release == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: aarch64-apple-darwin
@@ -629,7 +629,7 @@ jobs:
   # follow these tags. Retagging needs no rebuild, and repeats safely.
   image-release:
     name: Container image (release tags)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     needs: [changes, checks, image-push, darwin-build]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.image-push.result == 'success' && needs.darwin-build.result == 'success' && needs.checks.result == 'success' && needs.changes.outputs.release == 'true' }}
@@ -672,7 +672,7 @@ jobs:
   # what is missing.
   publish-release:
     name: GitHub release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     needs: [changes, linux-build, darwin-build, image-release]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.linux-build.result == 'success' && needs.darwin-build.result == 'success' && needs.image-release.result == 'success' && needs.image-release.outputs.ready == 'true' && needs.changes.outputs.release == 'true' }}
@@ -694,7 +694,7 @@ jobs:
             echo "::error::CHANGELOG.md has no section for $VERSION"
             exit 1
           fi
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           token: ${{ secrets.RELEASE_TOKEN }}
           tag_name: v${{ env.VERSION }}
